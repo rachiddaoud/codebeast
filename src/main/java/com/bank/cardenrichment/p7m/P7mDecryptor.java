@@ -15,6 +15,9 @@ import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.cms.CMSObjectIdentifiers;
 import org.bouncycastle.asn1.cms.ContentInfo;
 import org.bouncycastle.asn1.pkcs.PrivateKeyInfo;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.SubjectKeyIdentifier;
 import org.bouncycastle.cert.X509CertificateHolder;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateHolder;
 import org.bouncycastle.cms.CMSAuthEnvelopedData;
@@ -23,7 +26,10 @@ import org.bouncycastle.cms.CMSException;
 import org.bouncycastle.cms.CMSSignedData;
 import org.bouncycastle.cms.KeyAgreeRecipientInformation;
 import org.bouncycastle.cms.KeyTransRecipientInformation;
+import org.bouncycastle.cms.KeyAgreeRecipientId;
+import org.bouncycastle.cms.KeyTransRecipientId;
 import org.bouncycastle.cms.Recipient;
+import org.bouncycastle.cms.RecipientId;
 import org.bouncycastle.cms.RecipientInformation;
 import org.bouncycastle.cms.RecipientInformationStore;
 import org.bouncycastle.cms.SignerInformation;
@@ -48,9 +54,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.PrivateKey;
 import java.security.Provider;
 import java.security.cert.CertificateException;
@@ -59,11 +64,13 @@ import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
 
 /**
  * Opens a .p7m (CMS / PKCS#7) file and returns the original document.
@@ -77,7 +84,7 @@ import java.util.regex.Pattern;
  * ({@code Content-Type: application/pkcs7-mime; smime-type=enveloped-data}, base64 body), or a JSON
  * document holding such an e-mail in one of its string fields.
  * For S/MIME, the decrypted MIME entity is unwrapped further (multipart/signed, attachments) and the
- * document's file name and type are returned.
+ * document's file name and type are returned. A gzip document is decompressed at the end.
  * The signer's certificate is not checked against a trust store: a valid signature proves the content
  * was not altered since it was signed by that certificate, not who owns the certificate.
  */
@@ -104,27 +111,49 @@ public class P7mDecryptor {
     }
 
     /**
-     * Decrypts the resource and writes the document into {@code directory} (created if needed),
-     * named after the attachment when the e-mail gives a name, else {@code <resource name>.decrypted}.
-     * An existing file with that name is replaced.
-     *
-     * @return the written file
+     * Raw .p7m, S/MIME e-mail, or JSON wrapping an S/MIME e-mail: detected from the content.
+     * A gzip document (application/gzip) is decompressed, so the result is the final file, e.g. the CSV.
      */
-    public Path decryptToDirectory(Resource resource, Path directory) throws IOException {
-        P7mResult result = decrypt(resource);
-        String name = result.filename() != null ? result.filename()
-                : (resource.getFilename() != null ? resource.getFilename() : "document") + ".decrypted";
-        Files.createDirectories(directory);
-        // only the file name: a name like "../x" from the sender must not escape the directory
-        Path target = directory.resolve(Path.of(name).getFileName().toString());
-        Files.write(target, result.content());
-        return target;
-    }
-
-    /** Raw .p7m, S/MIME e-mail, or JSON wrapping an S/MIME e-mail: detected from the content. */
     public P7mResult decrypt(byte[] input) {
         byte[] data = isJson(input) ? mimeFromJson(input) : input;
-        return isMime(data) ? readMime(data) : decryptCms(toDer(data));
+        return gunzipIfCompressed(isMime(data) ? readMime(data) : decryptCms(toDer(data)));
+    }
+
+    private static P7mResult gunzipIfCompressed(P7mResult result) {
+        byte[] gz = result.content();
+        if (gz.length < 10 || (gz[0] & 0xFF) != 0x1F || (gz[1] & 0xFF) != 0x8B) {
+            return result;
+        }
+        byte[] content;
+        try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(gz))) {
+            content = in.readAllBytes();
+        } catch (IOException e) {
+            throw new P7mException("The decrypted document is gzip but cannot be decompressed", e);
+        }
+        String name = gzipFileName(gz);
+        if (name == null && result.filename() != null) {
+            name = result.filename().replaceFirst("(?i)\\.gz$", "");
+        }
+        List<String> layers = new ArrayList<>(result.layers());
+        layers.add("gzip");
+        return new P7mResult(content, layers, result.signers(), name, null);
+    }
+
+    /** The original file name stored in the gzip header (FNAME, RFC 1952), if the sender put one. */
+    private static String gzipFileName(byte[] gz) {
+        int flags = gz[3];
+        if ((flags & 0x08) == 0) {
+            return null;
+        }
+        int pos = 10;
+        if ((flags & 0x04) != 0) { // FEXTRA: 2-byte length then data
+            pos += 2 + ((gz[10] & 0xFF) | (gz[11] & 0xFF) << 8);
+        }
+        int end = pos;
+        while (end < gz.length && gz[end] != 0) {
+            end++;
+        }
+        return end > pos && end < gz.length ? new String(gz, pos, end - pos, StandardCharsets.ISO_8859_1) : null;
     }
 
     private P7mResult decryptCms(byte[] der) {
@@ -281,14 +310,43 @@ public class P7mDecryptor {
                     return r;
                 }
             }
-            throw new P7mException("The file was not encrypted for our certificate (" + certificate.getSubject()
-                    + ", serial " + certificate.getSerialNumber() + "). Recipients: "
-                    + recipients.stream().map(r -> r.getRID().toString()).toList());
+            throw new P7mException("The file was not encrypted for our certificate. Ours: subject "
+                    + certificate.getSubject() + ", " + describe(certificate.getIssuer(), certificate.getSerialNumber(),
+                    subjectKeyId(certificate)) + ". In the file: "
+                    + recipients.stream().map(r -> describe(r.getRID())).toList());
         }
         if (recipients.size() == 1) {
             return recipients.iterator().next();
         }
         throw new P7mException(recipients.size() + " recipients in the file: set p7m.certificate to pick ours");
+    }
+
+    private static String describe(RecipientId rid) {
+        return switch (rid) {
+            case KeyTransRecipientId id -> describe(id.getIssuer(), id.getSerialNumber(), id.getSubjectKeyIdentifier());
+            case KeyAgreeRecipientId id -> describe(id.getIssuer(), id.getSerialNumber(), id.getSubjectKeyIdentifier());
+            default -> rid.getClass().getSimpleName();
+        };
+    }
+
+    /** Same notation as {@code openssl x509 -noout -issuer -serial -ext subjectKeyIdentifier}. */
+    private static String describe(X500Name issuer, BigInteger serial, byte[] subjectKeyId) {
+        List<String> parts = new ArrayList<>();
+        if (issuer != null) {
+            parts.add("issuer " + issuer);
+        }
+        if (serial != null) {
+            parts.add("serial " + serial.toString(16).toUpperCase(Locale.ROOT));
+        }
+        if (subjectKeyId != null) {
+            parts.add("key id " + HexFormat.ofDelimiter(":").withUpperCase().formatHex(subjectKeyId));
+        }
+        return String.join(", ", parts);
+    }
+
+    private static byte[] subjectKeyId(X509CertificateHolder cert) {
+        var ext = cert.getExtension(Extension.subjectKeyIdentifier);
+        return ext == null ? null : SubjectKeyIdentifier.getInstance(ext.getParsedValue()).getKeyIdentifier();
     }
 
     @SuppressWarnings("unchecked")

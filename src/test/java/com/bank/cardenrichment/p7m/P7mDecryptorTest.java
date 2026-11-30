@@ -1,13 +1,10 @@
 package com.bank.cardenrichment.p7m;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.ClassPathResource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -56,19 +53,14 @@ class P7mDecryptorTest {
     }
 
     @Test
-    void savesTheDocumentUnderItsAttachmentName(@TempDir Path dir) throws IOException {
-        Path saved = decryptor.decryptToDirectory(resource("smime-message.eml"), dir.resolve("out"));
+    void endsWithTheCsvWhenTheSignedPartIsGzip() throws IOException {
+        P7mResult result = decryptor.decrypt(resource("wero-gzip.eml"));
 
-        assertThat(saved).isEqualTo(dir.resolve("out/reconciliation-report.csv"));
-        assertThat(Files.readString(saved)).isEqualTo("id;amount\r\n1;42.00\r\n");
-    }
-
-    @Test
-    void savesUnnamedDocumentAfterTheResource(@TempDir Path dir) throws IOException {
-        Path saved = decryptor.decryptToDirectory(resource("encrypted.xml.p7m"), dir);
-
-        assertThat(saved.getFileName().toString()).isEqualTo("encrypted.xml.p7m.decrypted");
-        assertThat(Files.readString(saved)).isEqualTo(DOCUMENT);
+        assertThat(new String(result.inputStream().readAllBytes(), StandardCharsets.UTF_8))
+                .isEqualTo("id;amount\n1;42.00\n2;13.50\n");
+        assertThat(result.filename()).isEqualTo("wero-report.csv");
+        assertThat(result.layers()).containsExactly("encrypted", "signed", "gzip");
+        assertThat(result.signers()).containsExactly("CN=p7m test sender");
     }
 
     @Test
@@ -109,6 +101,16 @@ class P7mDecryptorTest {
         assertThatThrownBy(() -> decryptor.decrypt(der.getBytes(StandardCharsets.ISO_8859_1)))
                 .isInstanceOf(P7mException.class)
                 .hasMessageContaining("Invalid signature");
+    }
+
+    @Test
+    void wrongCertificateShowsBothSidesReadably() throws IOException {
+        P7mDecryptor withOtherCert = new P7mDecryptor(
+                new P7mProperties(resource("test.key"), resource("other.cert"), null));
+
+        assertThatThrownBy(() -> withOtherCert.decrypt(bytes("encrypted.xml.p7m")))
+                .hasMessageContaining("Ours: subject CN=p7m other")
+                .hasMessageContaining("In the file: [issuer CN=p7m test recipient, serial ");
     }
 
     @Test
