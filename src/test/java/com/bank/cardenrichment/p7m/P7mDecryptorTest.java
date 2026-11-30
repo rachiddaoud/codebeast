@@ -1,10 +1,13 @@
 package com.bank.cardenrichment.p7m;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.ClassPathResource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -50,6 +53,22 @@ class P7mDecryptorTest {
         assertThat(result.contentType()).startsWith("text/csv");
         assertThat(result.layers()).containsExactly("encrypted", "signed");
         assertThat(result.signers()).containsExactly("CN=p7m test sender");
+    }
+
+    @Test
+    void savesTheDocumentUnderItsAttachmentName(@TempDir Path dir) throws IOException {
+        Path saved = decryptor.decryptToDirectory(resource("smime-message.eml"), dir.resolve("out"));
+
+        assertThat(saved).isEqualTo(dir.resolve("out/reconciliation-report.csv"));
+        assertThat(Files.readString(saved)).isEqualTo("id;amount\r\n1;42.00\r\n");
+    }
+
+    @Test
+    void savesUnnamedDocumentAfterTheResource(@TempDir Path dir) throws IOException {
+        Path saved = decryptor.decryptToDirectory(resource("encrypted.xml.p7m"), dir);
+
+        assertThat(saved.getFileName().toString()).isEqualTo("encrypted.xml.p7m.decrypted");
+        assertThat(Files.readString(saved)).isEqualTo(DOCUMENT);
     }
 
     @Test

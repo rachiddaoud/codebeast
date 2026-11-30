@@ -49,6 +49,8 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.PrivateKey;
 import java.security.Provider;
 import java.security.cert.CertificateException;
@@ -99,6 +101,24 @@ public class P7mDecryptor {
 
     public P7mResult decrypt(Resource resource) throws IOException {
         return decrypt(resource.getContentAsByteArray());
+    }
+
+    /**
+     * Decrypts the resource and writes the document into {@code directory} (created if needed),
+     * named after the attachment when the e-mail gives a name, else {@code <resource name>.decrypted}.
+     * An existing file with that name is replaced.
+     *
+     * @return the written file
+     */
+    public Path decryptToDirectory(Resource resource, Path directory) throws IOException {
+        P7mResult result = decrypt(resource);
+        String name = result.filename() != null ? result.filename()
+                : (resource.getFilename() != null ? resource.getFilename() : "document") + ".decrypted";
+        Files.createDirectories(directory);
+        // only the file name: a name like "../x" from the sender must not escape the directory
+        Path target = directory.resolve(Path.of(name).getFileName().toString());
+        Files.write(target, result.content());
+        return target;
     }
 
     /** Raw .p7m, S/MIME e-mail, or JSON wrapping an S/MIME e-mail: detected from the content. */
