@@ -19,6 +19,7 @@
         <openapi-generator.version>7.27.0</openapi-generator.version>
         <mapstruct.version>1.6.3</mapstruct.version>
         <jaxb-plugin.version>4.0.16</jaxb-plugin.version>
+        <bouncycastle.version>1.83</bouncycastle.version>
     </properties>
 
     <dependencies>
@@ -71,6 +72,22 @@
         <dependency>
             <groupId>tools.jackson.dataformat</groupId>
             <artifactId>jackson-dataformat-csv</artifactId>
+        </dependency>
+        <!-- CMS / PKCS#7 (.p7m): decrypt EnvelopedData, unwrap SignedData -->
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcpkix-jdk18on</artifactId>
+            <version>${bouncycastle.version}</version>
+        </dependency>
+        <!-- S/MIME e-mails (application/pkcs7-mime, multipart/signed) around the .p7m -->
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcjmail-jdk18on</artifactId>
+            <version>${bouncycastle.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.eclipse.angus</groupId>
+            <artifactId>angus-mail</artifactId>
         </dependency>
 
         <dependency>
