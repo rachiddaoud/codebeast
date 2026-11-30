@@ -18,6 +18,7 @@
         <java.version>25</java.version>
         <openapi-generator.version>7.27.0</openapi-generator.version>
         <mapstruct.version>1.6.3</mapstruct.version>
+        <bouncycastle.version>1.83</bouncycastle.version>
     </properties>
 
     <dependencies>
@@ -54,6 +55,17 @@
             <groupId>org.mapstruct</groupId>
             <artifactId>mapstruct</artifactId>
             <version>${mapstruct.version}</version>
+        </dependency>
+
+        <!-- S/MIME decryption of the Wero reconciliation report -->
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcjmail-jdk18on</artifactId>
+            <version>${bouncycastle.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.eclipse.angus</groupId>
+            <artifactId>angus-mail</artifactId>
         </dependency>
 
         <dependency>

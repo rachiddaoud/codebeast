@@ -50,6 +50,8 @@ class CardEnrichmentApiTest {
         registry.add("TAPIX_CLIENT_ID", () -> "test-client");
         registry.add("TAPIX_CLIENT_SECRET", () -> "test-secret");
         registry.add("JWT_JWK_SET_URI", () -> url + "/unused");
+        registry.add("WERO_PRIVATE_KEY", () -> "classpath:wero/test.key");
+        registry.add("WERO_CERTIFICATE", () -> "classpath:wero/test.cert");
     }
 
     @BeforeEach
