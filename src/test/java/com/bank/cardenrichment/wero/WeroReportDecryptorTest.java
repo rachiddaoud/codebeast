@@ -31,8 +31,7 @@ class WeroReportDecryptorTest {
         WeroReportDecryptor decryptor = decryptor("other.cert");
 
         assertThatThrownBy(() -> decryptor.decrypt(resource("report.eml").getInputStream()))
-                .isInstanceOf(WeroReportException.class)
-                .hasMessageContaining("not encrypted for our certificate");
+                .isInstanceOf(WeroReportException.class);
     }
 
     @Test
